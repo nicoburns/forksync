@@ -7,9 +7,16 @@ use crate::config::{CONFIG_FILE, Config, Mode};
 use crate::git::Git;
 
 const WORKFLOW: &str = include_str!("../templates/forksync.yml");
+const PUBLISH_ARGS: &str = "${{ github.event_name == 'push' && format('publish -b {0}', github.ref_name) || 'mirror --push' }}";
 const WORKFLOW_PATH: &str = ".github/workflows/forksync.yml";
 
-pub fn init(upstream: &str, branches: &[String], mode: Mode, workflow: bool) -> Result<()> {
+pub fn init(
+    upstream: &str,
+    branches: &[String],
+    mode: Mode,
+    release_branch: Option<&str>,
+    workflow: bool,
+) -> Result<()> {
     let root = Git::new(".")
         .read(["rev-parse", "--show-toplevel"])
         .context("not inside a git repository")?;
@@ -19,8 +26,8 @@ pub fn init(upstream: &str, branches: &[String], mode: Mode, workflow: bool) -> 
     if config_path.exists() {
         bail!("{} already exists", config_path.display());
     }
-    let config = render_config(upstream, branches, mode)?;
-    Config::parse(&config).context("generated config is invalid")?;
+    let config = render_config(upstream, branches, mode, release_branch)?;
+    let parsed = Config::parse(&config).context("generated config is invalid")?;
     std::fs::write(&config_path, config)?;
     eprintln!("Wrote {}", config_path.display());
 
@@ -42,13 +49,38 @@ pub fn init(upstream: &str, branches: &[String], mode: Mode, workflow: bool) -> 
             bail!("{} already exists", path.display());
         }
         std::fs::create_dir_all(path.parent().unwrap())?;
-        std::fs::write(&path, WORKFLOW)?;
+        std::fs::write(&path, render_workflow(&parsed))?;
         eprintln!("Wrote {}", path.display());
     }
     Ok(())
 }
 
-fn render_config(upstream: &str, branches: &[String], mode: Mode) -> Result<String> {
+fn render_workflow(config: &Config) -> String {
+    let publish: Vec<_> = config
+        .branches
+        .iter()
+        .filter(|b| b.release_branch.is_some())
+        .map(|b| b.name.as_str())
+        .collect();
+    let (push, args) = if publish.is_empty() {
+        (String::new(), "mirror --push".to_owned())
+    } else {
+        (
+            format!("  push:\n    branches: [{}]\n", publish.join(", ")),
+            PUBLISH_ARGS.to_owned(),
+        )
+    };
+    WORKFLOW
+        .replace("__PUSH__\n", &push)
+        .replace("__ARGS__", &args)
+}
+
+fn render_config(
+    upstream: &str,
+    branches: &[String],
+    mode: Mode,
+    release_branch: Option<&str>,
+) -> Result<String> {
     let mut out = String::new();
     writeln!(out, "[upstream]")?;
     writeln!(out, "url = {upstream:?}")?;
@@ -75,6 +107,9 @@ fn render_config(upstream: &str, branches: &[String], mode: Mode) -> Result<Stri
         if mode == Mode::Merge {
             writeln!(out, "mode = \"merge\"")?;
         }
+        if let Some(template) = release_branch {
+            writeln!(out, "release-branch = {template:?}")?;
+        }
     }
     Ok(out)
 }
@@ -89,11 +124,25 @@ mod tests {
             "https://github.com/rust-windowing/winit",
             &["main=master".into(), "v0.31.x=v0.31.x".into()],
             Mode::Merge,
+            Some("{date}"),
         )
         .unwrap();
         let config = Config::parse(&text).unwrap();
         assert_eq!(config.branches.len(), 2);
         assert_eq!(config.branches[1].mirror(), "upstream-v0.31.x");
         assert_eq!(config.branches[0].mode, Mode::Merge);
+        assert_eq!(config.branches[0].release_branch.as_deref(), Some("{date}"));
+
+        let workflow = render_workflow(&config);
+        assert!(workflow.contains("  push:\n    branches: [main, v0.31.x]\n"));
+        assert!(workflow.contains("format('publish -b {0}'"));
+    }
+
+    #[test]
+    fn workflow_without_release_branches_only_mirrors() {
+        let text = render_config("x", &[], Mode::Rebase, None).unwrap();
+        let workflow = render_workflow(&Config::parse(&text).unwrap());
+        assert!(!workflow.contains("push:"));
+        assert!(workflow.contains("args: mirror --push"));
     }
 }

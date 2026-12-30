@@ -121,7 +121,7 @@ url = "UPSTREAM"
 [[branch]]
 name = "main"
 upstream = "master"
-archive = "archive/{date}"
+release-branch = "release-{sha}"
 "#;
 
 #[test]
@@ -163,17 +163,29 @@ fn rebase_sync_and_land() {
     );
     assert!(out.contains("Downstream patch"), "{out}");
 
+    let old_base = env.git(&upstream, &["rev-parse", "--short=12", "HEAD~"]);
     let old_main = env.git(&origin, &["rev-parse", "main"]);
-    env.forksync_ok(&work, &["land", "main"]);
+    env.forksync_ok(&work, &["publish"]);
     assert_eq!(
-        env.git(&origin, &["rev-parse", "main"]),
-        env.git(&origin, &["rev-parse", "forksync/main"])
+        env.git(&origin, &["rev-parse", &format!("release-{old_base}")]),
+        old_main
     );
-    let archives = env.git(
-        &origin,
-        &["branch", "--list", "archive/*", "--format=%(objectname)"],
+
+    env.forksync_ok(&work, &["land", "main"]);
+    let new_main = env.git(&origin, &["rev-parse", "main"]);
+    assert_eq!(new_main, env.git(&origin, &["rev-parse", "forksync/main"]));
+
+    // Publishing after the rebase creates a branch for the new base and keeps the old one.
+    env.forksync_ok(&work, &["publish"]);
+    let new_base = env.git(&upstream, &["rev-parse", "--short=12", "HEAD"]);
+    assert_eq!(
+        env.git(&origin, &["rev-parse", &format!("release-{new_base}")]),
+        new_main
     );
-    assert_eq!(archives, old_main);
+    assert_eq!(
+        env.git(&origin, &["rev-parse", &format!("release-{old_base}")]),
+        old_main
+    );
 
     let out = env.forksync_ok(&work, &["sync"]);
     assert!(out.contains("up to date"), "{out}");
@@ -206,7 +218,7 @@ fn rebase_conflict_is_reported() {
 fn merge_mode() {
     let env = Env::new();
     let (upstream, origin, work) =
-        env.setup(&REBASE_CONFIG.replace("archive = \"archive/{date}\"", "mode = \"merge\""));
+        env.setup(&REBASE_CONFIG.replace("release-branch = \"release-{sha}\"", "mode = \"merge\""));
     let upstream_head = env.commit(&upstream, "a.txt", "two\n", "Upstream 3");
 
     let out = env.forksync_ok(&work, &["sync", "--push"]);
@@ -223,7 +235,7 @@ fn merge_mode() {
 fn base_marker_survives_rewritten_upstream() {
     let env = Env::new();
     let config = REBASE_CONFIG.replace(
-        "archive = \"archive/{date}\"",
+        "release-branch = \"release-{sha}\"",
         "base-marker = \"Downstream initial commit\"",
     );
     let (upstream, _origin, work) = env.setup(&config);
@@ -404,7 +416,8 @@ fn init_writes_config_and_workflow() {
     );
     let config = std::fs::read_to_string(work.join("forksync.toml")).unwrap();
     assert!(config.contains("upstream = \"master\""));
-    assert!(work.join(".github/workflows/forksync.yml").exists());
+    let workflow = std::fs::read_to_string(work.join(".github/workflows/forksync.yml")).unwrap();
+    assert!(workflow.contains("args: mirror --push"));
     assert_eq!(
         std::fs::read_to_string(work.join(".gitignore")).unwrap(),
         "/.forksync\n"

@@ -3,7 +3,7 @@ description: Keep a soft fork in sync with its upstream repository
 inputs:
   args:
     description: Arguments passed to forksync
-    default: sync --push --pr --issue
+    default: mirror --push
   token:
     description: Token used by gh to open PRs and issues
     default: ${{ github.token }}

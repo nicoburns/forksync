@@ -63,9 +63,10 @@ pub struct Branch {
     pub base_marker: Option<String>,
     /// Branch that receives proposed syncs. Defaults to `forksync/<name>`.
     pub sync_branch: Option<String>,
-    /// Name template for archiving the old branch before a rebased sync is landed.
-    /// Supports `{date}` (committer date of the old upstream base, YYYY-MM-DD) and `{sha}`.
-    pub archive: Option<String>,
+    /// Name template for a release branch that `forksync publish` keeps pointing at this branch,
+    /// one per upstream base (like stylo's dated branches). Supports `{date}` (author date of the
+    /// upstream base, YYYY-MM-DD) and `{sha}` (its abbreviated hash).
+    pub release_branch: Option<String>,
 }
 
 impl Branch {

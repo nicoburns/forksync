@@ -42,6 +42,9 @@ enum Cmd {
         /// Sync mode for the branches.
         #[arg(long, value_enum, default_value_t = ModeArg::Rebase)]
         mode: ModeArg,
+        /// Release branch name template, e.g. "{date}" (see `forksync publish`).
+        #[arg(long)]
+        release_branch: Option<String>,
         /// Also write .github/workflows/forksync.yml.
         #[arg(long)]
         workflow: bool,
@@ -95,7 +98,15 @@ enum Cmd {
         #[arg(long)]
         issue: bool,
     },
-    /// Replace a branch with its rebased sync branch, archiving the old history first.
+    /// Point each branch's release branch (named after its upstream base) at the branch.
+    Publish {
+        #[arg(short, long = "branch")]
+        branches: Vec<String>,
+        /// Print the push instead of running it.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// Replace a branch with its rebased sync branch (force-pushing with lease).
     Land {
         branch: String,
         /// Revision to land [default: the sync branch].
@@ -139,13 +150,20 @@ fn run(cli: Cli) -> Result<ExitCode> {
             upstream,
             branches,
             mode,
+            release_branch,
             workflow,
         } => {
             let mode = match mode {
                 ModeArg::Rebase => Mode::Rebase,
                 ModeArg::Merge => Mode::Merge,
             };
-            init::init(&upstream, &branches, mode, workflow)?;
+            init::init(
+                &upstream,
+                &branches,
+                mode,
+                release_branch.as_deref(),
+                workflow,
+            )?;
         }
         Cmd::Mirror { branches, push } => {
             let fork = Fork::open(cli.config)?;
@@ -230,6 +248,11 @@ fn run(cli: Cli) -> Result<ExitCode> {
             {
                 return Ok(ExitCode::from(2));
             }
+        }
+        Cmd::Publish { branches, dry_run } => {
+            let fork = Fork::open(cli.config)?;
+            let selected = fork.config.select(&branches)?;
+            sync::publish(&fork, &selected, dry_run)?;
         }
         Cmd::Land {
             branch,

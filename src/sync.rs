@@ -301,10 +301,9 @@ pub fn rebase(fork: &Fork, branch: &Branch, onto: Option<&str>, extra: &[String]
     Ok(status.success())
 }
 
-/// Force-pushes a rebased sync branch over the downstream branch, archiving the old one first.
+/// Force-pushes a rebased sync branch over the downstream branch.
 pub fn land(fork: &Fork, branch: &Branch, from: Option<&str>, dry_run: bool) -> Result<()> {
     let git = &fork.git;
-    let remote = &fork.config.remote;
     fork.fetch_remote(&[branch.name.clone(), branch.sync_branch()])?;
     let current = git.rev_parse(&fork.remote_ref(&branch.name))?;
     let new = match from {
@@ -317,59 +316,81 @@ pub fn land(fork: &Fork, branch: &Branch, from: Option<&str>, dry_run: bool) -> 
         eprintln!("{} is already at {new}", branch.name);
         return Ok(());
     }
-    if let Some(mirror) = git.try_rev_parse(&format!("refs/heads/{}", branch.mirror()))?
+    if let Some(mirror) = fork.resolve_branch(&branch.mirror())?
         && !git.is_ancestor(&mirror, &new)?
     {
         eprintln!("warning: {new} does not contain the current mirror {mirror}");
     }
-
-    let mut pushes: Vec<Vec<String>> = Vec::new();
-    if git.is_ancestor(&current, &new)? {
-        pushes.push(vec![
-            "push".into(),
-            remote.clone(),
-            format!("{new}:refs/heads/{}", branch.name),
-        ]);
+    let mut args = vec!["push".to_owned()];
+    if !git.is_ancestor(&current, &new)? {
+        args.push(format!(
+            "--force-with-lease=refs/heads/{}:{current}",
+            branch.name
+        ));
+    }
+    args.push(fork.config.remote.clone());
+    args.push(format!("{new}:refs/heads/{}", branch.name));
+    if dry_run {
+        println!("git {}", args.join(" "));
+        Ok(())
     } else {
-        if let Some(template) = &branch.archive {
-            let base = old_base(git, &current, &new, branch.base_marker.as_deref())?;
-            let date = git.read(["log", "-1", "--format=%as", &base])?;
-            let name = template
-                .replace("{date}", &date)
-                .replace("{sha}", &base[..12]);
-            let exists = git.check([
-                "ls-remote",
-                "--exit-code",
-                "--heads",
-                remote,
-                &format!("refs/heads/{name}"),
-            ])?;
-            if exists {
-                eprintln!("archive branch {name} already exists; not overwriting it");
-            } else {
-                pushes.push(vec![
-                    "push".into(),
-                    remote.clone(),
-                    format!("{current}:refs/heads/{name}"),
-                ]);
-            }
-        }
-        pushes.push(vec![
-            "push".into(),
-            format!("--force-with-lease=refs/heads/{}:{current}", branch.name),
-            remote.clone(),
-            format!("{new}:refs/heads/{}", branch.name),
-        ]);
+        git.run(&args)
     }
+}
 
-    for args in pushes {
-        if dry_run {
-            println!("git {}", args.join(" "));
-        } else {
-            git.run(&args)?;
+/// Points each branch's release branch (named after its upstream base) at the branch, like
+/// stylo's dated branches. Returns the release branch names.
+pub fn publish(fork: &Fork, branches: &[&Branch], dry_run: bool) -> Result<()> {
+    let git = &fork.git;
+    let branches: Vec<_> = branches
+        .iter()
+        .filter(|b| b.release_branch.is_some())
+        .collect();
+    if branches.is_empty() {
+        eprintln!("no selected branch has a release-branch configured");
+        return Ok(());
+    }
+    let mut refs = Vec::new();
+    for b in &branches {
+        refs.push(b.name.clone());
+        if b.base_marker.is_none() {
+            refs.push(b.mirror());
         }
     }
-    Ok(())
+    fork.fetch_remote(&refs)?;
+
+    let mut args = vec![
+        "push".to_owned(),
+        "--force".into(),
+        fork.config.remote.clone(),
+    ];
+    for b in branches {
+        let head = fork
+            .resolve_branch(&b.name)?
+            .with_context(|| format!("branch {} does not exist", b.name))?;
+        let mirror = match &b.base_marker {
+            Some(_) => String::new(),
+            None => fork
+                .resolve_branch(&b.mirror())?
+                .with_context(|| format!("mirror {} missing; run `forksync mirror`", b.mirror()))?,
+        };
+        let base = old_base(git, &head, &mirror, b.base_marker.as_deref())?;
+        let name = release_branch_name(git, b.release_branch.as_deref().unwrap(), &base)?;
+        eprintln!("{} ({}) → {name}", b.name, &head[..12]);
+        args.push(format!("{head}:refs/heads/{name}"));
+    }
+    if dry_run {
+        println!("git {}", args.join(" "));
+        Ok(())
+    } else {
+        git.run(&args)
+    }
+}
+
+fn release_branch_name(git: &Git, template: &str, base: &str) -> Result<String> {
+    let date = git.read(["log", "-1", "--format=%as", base])?;
+    let sha = git.read(["rev-parse", "--short=12", base])?;
+    Ok(template.replace("{date}", &date).replace("{sha}", &sha))
 }
 
 /// Commits staged changes using the authorship of another commit (`commit-from-merge.sh` /
