@@ -1,0 +1,32 @@
+name: forksync
+description: Keep a soft fork in sync with its upstream repository
+inputs:
+  args:
+    description: Arguments passed to forksync
+    default: mirror --push
+  token:
+    description: Token used by gh to open PRs and issues
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache@v6
+      with:
+        path: |
+          .forksync/upstream.git
+          .forksync/bin
+        key: forksync-${{ runner.os }}-${{ github.run_id }}
+        restore-keys: forksync-${{ runner.os }}-
+    - name: Install forksync
+      shell: bash
+      run: cargo install --locked --quiet --path "$GITHUB_ACTION_PATH"
+    - name: Configure git identity
+      shell: bash
+      run: |
+        git config user.name >/dev/null || git config user.name "github-actions[bot]"
+        git config user.email >/dev/null || git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+    - name: Run forksync
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+      run: forksync ${{ inputs.args }}
