@@ -25,13 +25,23 @@ downloaded otherwise). `--pr`/`--issue` need the [GitHub CLI](https://cli.github
 
 ## Setup
 
-```sh
-forksync init --upstream https://github.com/rust-windowing/winit \
-  --branch main=master --branch v0.31.x=v0.31.x --workflow
+Add a `forksync.toml` to the fork's default branch (see [Configuration](#configuration)):
+
+```toml
+[upstream]
+url = "https://github.com/rust-windowing/winit"
+
+[[branch]]
+name = "main"
+upstream = "master"
+
+[[branch]]
+name = "v0.31.x"
+upstream = "v0.31.x"
 ```
 
-This writes `forksync.toml`, adds `/.forksync` (the cache directory) to `.gitignore`, and with
-`--workflow` writes `.github/workflows/forksync.yml`.
+Add `/.forksync` (the cache directory) to `.gitignore`, and the workflow from
+[GitHub Action](#github-action).
 
 ## Configuration
 
@@ -98,22 +108,48 @@ on a schedule instead:
 
 ## GitHub Action
 
+`.github/workflows/forksync.yml`:
+
 ```yaml
-- uses: actions/checkout@v7
-  with:
-    fetch-depth: 0
-    token: ${{ secrets.FORKSYNC_TOKEN }}
-- uses: nicoburns/forksync@main
-  with:
-    token: ${{ secrets.FORKSYNC_TOKEN }}
-    args: mirror --push  # default
+name: forksync
+
+on:
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+  # Only needed for release branches: list the branches that have `release-branch`.
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  forksync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.FORKSYNC_TOKEN || github.token }}
+      - uses: nicoburns/forksync@main
+        with:
+          token: ${{ secrets.FORKSYNC_TOKEN || github.token }}
+          # Scheduled runs mirror upstream; pushes publish the release branch. Without release
+          # branches, drop the `push` trigger and use `args: mirror --push` (the default).
+          # For automatic syncs, use `sync --push --pr --issue` instead of `mirror --push`.
+          args: ${{ github.event_name == 'push' && format('publish -b {0}', github.ref_name) || 'mirror --push' }}
 ```
 
-`forksync init --workflow` writes a workflow that runs `mirror --push` daily and, if any branch has
-a `release-branch`, `publish` on pushes to those branches. The action builds `forksync`, caches the
-upstream clone, sets a git identity if none is set, and runs it. Pushes made with the default `GITHUB_TOKEN` do not trigger CI on the sync PR and cannot
-update files in `.github/workflows`. Use a GitHub App or personal token with `contents`,
-`pull-requests`, `issues` and `workflows` write access instead.
+The action builds `forksync`, caches the upstream clone, sets a git identity if none is set, and
+runs `forksync <args>`.
+
+Pushes made with the default `GITHUB_TOKEN` do not trigger CI (e.g. on sync PRs) and cannot
+update files in `.github/workflows`, which upstream changes may touch. Add a `FORKSYNC_TOKEN`
+secret holding a GitHub App or personal token with `contents` and `workflows` write access (plus
+`pull-requests` and `issues` for automatic syncs).
 
 ## License
 

@@ -396,30 +396,3 @@ fn commit_from_copies_authorship() {
         env.git(&upstream, &["log", "-1", "--format=%cd"])
     );
 }
-
-#[test]
-fn init_writes_config_and_workflow() {
-    let env = Env::new();
-    let work = env.path("work");
-    std::fs::create_dir(&work).unwrap();
-    env.git(&work, &["init", "-q"]);
-    env.forksync_ok(
-        &work,
-        &[
-            "init",
-            "--upstream",
-            "https://github.com/rust-windowing/winit",
-            "--branch",
-            "main=master",
-            "--workflow",
-        ],
-    );
-    let config = std::fs::read_to_string(work.join("forksync.toml")).unwrap();
-    assert!(config.contains("upstream = \"master\""));
-    let workflow = std::fs::read_to_string(work.join(".github/workflows/forksync.yml")).unwrap();
-    assert!(workflow.contains("args: mirror --push"));
-    assert_eq!(
-        std::fs::read_to_string(work.join(".gitignore")).unwrap(),
-        "/.forksync\n"
-    );
-}

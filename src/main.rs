@@ -2,7 +2,6 @@ mod config;
 mod fork;
 mod git;
 mod github;
-mod init;
 mod mirror;
 mod sync;
 
@@ -13,7 +12,6 @@ use std::process::ExitCode;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 
-use crate::config::Mode;
 use crate::fork::Fork;
 use crate::git::Git;
 use crate::sync::Outcome;
@@ -31,24 +29,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Write a forksync.toml (and optionally a GitHub workflow) for this repository.
-    Init {
-        /// Upstream repository URL.
-        #[arg(long)]
-        upstream: String,
-        /// Branch mapping as LOCAL=UPSTREAM (repeatable) [default: main=main].
-        #[arg(long = "branch", value_name = "LOCAL=UPSTREAM")]
-        branches: Vec<String>,
-        /// Sync mode for the branches.
-        #[arg(long, value_enum, default_value_t = ModeArg::Rebase)]
-        mode: ModeArg,
-        /// Release branch name template, e.g. "{date}" (see `forksync publish`).
-        #[arg(long)]
-        release_branch: Option<String>,
-        /// Also write .github/workflows/forksync.yml.
-        #[arg(long)]
-        workflow: bool,
-    },
     /// Update the upstream mirror branches (fetching and filtering upstream).
     Mirror {
         /// Only these branches (repeatable).
@@ -128,12 +108,6 @@ enum Cmd {
     },
 }
 
-#[derive(Clone, Copy, clap::ValueEnum)]
-enum ModeArg {
-    Rebase,
-    Merge,
-}
-
 fn main() -> ExitCode {
     match run(Cli::parse()) {
         Ok(code) => code,
@@ -146,25 +120,6 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
-        Cmd::Init {
-            upstream,
-            branches,
-            mode,
-            release_branch,
-            workflow,
-        } => {
-            let mode = match mode {
-                ModeArg::Rebase => Mode::Rebase,
-                ModeArg::Merge => Mode::Merge,
-            };
-            init::init(
-                &upstream,
-                &branches,
-                mode,
-                release_branch.as_deref(),
-                workflow,
-            )?;
-        }
         Cmd::Mirror { branches, push } => {
             let fork = Fork::open(cli.config)?;
             let selected = fork.config.select(&branches)?;
