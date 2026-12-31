@@ -37,16 +37,6 @@ pub struct Filter {
     pub filter_repo_version: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum Mode {
-    /// Downstream commits are rebased onto each new upstream.
-    #[default]
-    Rebase,
-    /// Upstream is merged into the downstream branch.
-    Merge,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]
 pub struct Branch {
@@ -56,8 +46,6 @@ pub struct Branch {
     pub upstream: String,
     /// Downstream branch holding the (filtered) upstream history. Defaults to `upstream-<upstream>`.
     pub mirror: Option<String>,
-    #[serde(default)]
-    pub mode: Mode,
     /// Commit message of the first downstream commit. Needed when upstream hashes can change
     /// (e.g. after changing a filter); otherwise the merge-base is used.
     pub base_marker: Option<String>,
@@ -166,7 +154,6 @@ mod tests {
         .unwrap();
         assert_eq!(config.remote, "origin");
         let branch = config.branch("main").unwrap();
-        assert_eq!(branch.mode, Mode::Rebase);
         assert_eq!(branch.mirror(), "upstream-master");
         assert_eq!(branch.sync_branch(), "forksync/main");
     }

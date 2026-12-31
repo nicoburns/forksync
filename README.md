@@ -7,11 +7,11 @@ uses to track mozilla-central, so that each fork only needs a config file and a 
 
 - A scheduled job mirrors upstream branches into the fork (optionally filtering upstream history
   to a subset of paths), like stylo's `upstream` branch.
-- Maintainers rebase (or merge) the fork's own commits onto the mirror with `forksync rebase`,
+- Maintainers rebase the fork's own commits onto the mirror with `forksync rebase`,
   like stylo's `start-rebase.sh`.
 - On every push, `forksync publish` points a release branch named after the upstream base (e.g.
   `2026-12-01`) at the branch, like stylo's dated branches, so dependents can pin a stable name.
-- Optionally, `forksync sync` attempts the rebase/merge automatically and opens a PR for a clean
+- Optionally, `forksync sync` attempts the rebase automatically and opens a PR for a clean
   result or an issue for a conflict.
 
 ## Install
@@ -57,7 +57,6 @@ filter = { paths-file = "style.paths" }
 [[branch]]
 name = "main"            # downstream branch
 upstream = "main"        # upstream branch it tracks
-mode = "rebase"          # "rebase" (default) or "merge"
 mirror = "upstream"      # branch holding upstream history (default: "upstream-<upstream>")
 sync-branch = "forksync/main"  # where syncs are proposed (default)
 # First downstream commit. Needed if upstream hashes can change (e.g. when the filter changes);
@@ -80,7 +79,7 @@ as the paths file does not change.
 | `forksync status [--fetch] [-v]` | Downstream commits and how far behind upstream each branch is |
 | `forksync rebase [--branch B] [--onto REV] [-- -i]` | Rebase HEAD's downstream commits onto the mirror. Continue/abort with plain `git rebase` |
 | `forksync publish [--dry-run]` | Force-push each branch to its `release-branch` for its current upstream base |
-| `forksync sync [--push] [--pr] [--issue]` | Mirror, then rebase/merge each branch into its sync branch in a temporary worktree. Exits with 2 on conflicts |
+| `forksync sync [--push] [--pr] [--issue]` | Mirror, then rebase each branch into its sync branch in a temporary worktree. Exits with 2 on conflicts |
 | `forksync land <branch> [--from REV] [--dry-run]` | Force-push (with lease) the rebased sync branch over the branch |
 | `forksync commit-from <commit> [--lookup-repo PATH]` | Commit staged changes with another commit's author, date and message (author of the merged branch for merge commits) |
 
@@ -97,11 +96,10 @@ forksync rebase           # add `-- -i` for an interactive rebase; continue with
 git push --force-with-lease origin main
 ```
 
-With `forksync sync --push --pr --issue` (opt-in in the workflow) the rebase or merge is attempted
+With `forksync sync --push --pr --issue` (opt-in in the workflow) the rebase is attempted
 on a schedule instead:
 
-- **Clean, merge mode:** merge the sync PR with a merge commit.
-- **Clean, rebase mode:** the sync branch rewrites history, so the PR is for review and CI only.
+- **Clean:** the sync branch rewrites history, so the PR is for review and CI only.
   Once it passes, run `forksync land <branch>`.
 - **Conflict:** an issue names the commit and files, with the commands to resolve it locally. It
   is closed automatically once the branch syncs cleanly.

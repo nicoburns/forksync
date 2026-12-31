@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::{Branch, Mode};
+use crate::config::Branch;
 use crate::fork::Fork;
 use crate::git::Git;
 
@@ -54,7 +54,7 @@ pub struct BranchReport<'a> {
     pub outcome: Outcome,
 }
 
-/// Rebases or merges the remote downstream branch onto its local mirror in a temporary worktree,
+/// Rebases the remote downstream branch onto its local mirror in a temporary worktree,
 /// storing a successful result in the local sync branch.
 pub fn sync_branch<'a>(fork: &Fork, branch: &'a Branch) -> Result<BranchReport<'a>> {
     let git = &fork.git;
@@ -83,23 +83,9 @@ pub fn sync_branch<'a>(fork: &Fork, branch: &'a Branch) -> Result<BranchReport<'
 
     let worktree = Worktree::create(fork, &branch.name, &downstream)?;
     let wt = &worktree.git;
-    let (ok, downstream_commits) = match branch.mode {
-        Mode::Rebase => {
-            let base = old_base(git, &downstream, &mirror, branch.base_marker.as_deref())?;
-            let count = git.count(&format!("{base}..{downstream}"), &["--no-merges"])?;
-            (wt.try_run(["rebase", "--onto", &mirror, &base])?, count)
-        }
-        Mode::Merge => {
-            let count = git.count(&format!("{mirror}..{downstream}"), &["--no-merges"])?;
-            let message = format!(
-                "Merge upstream {} ({})",
-                branch.upstream,
-                &mirror[..12.min(mirror.len())]
-            );
-            let ok = wt.try_run(["merge", "--no-ff", "--no-edit", "-m", &message, &mirror])?;
-            (ok, count)
-        }
-    };
+    let base = old_base(git, &downstream, &mirror, branch.base_marker.as_deref())?;
+    let downstream_commits = git.count(&format!("{base}..{downstream}"), &["--no-merges"])?;
+    let ok = wt.try_run(["rebase", "--onto", &mirror, &base])?;
 
     if !ok {
         let commit = wt.try_rev_parse("REBASE_HEAD")?;
@@ -112,13 +98,9 @@ pub fn sync_branch<'a>(fork: &Fork, branch: &'a Branch) -> Result<BranchReport<'
             .lines()
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let abort = match branch.mode {
-            Mode::Rebase => "rebase",
-            Mode::Merge => "merge",
-        };
-        let _ = wt.check([abort, "--abort"]);
+        let _ = wt.check(["rebase", "--abort"]);
         if commit.is_none() && files.is_empty() {
-            bail!("git {abort} of {} failed without a conflict", branch.name);
+            bail!("git rebase of {} failed without a conflict", branch.name);
         }
         return Ok(report(Outcome::Conflict {
             commit,
@@ -200,11 +182,7 @@ pub fn render_report(reports: &[BranchReport]) -> String {
                 ..
             } => writeln!(
                 out,
-                "{upstream_commits} new upstream commits, {downstream_commits} downstream commits {}, ready in `{}`",
-                match b.mode {
-                    Mode::Rebase => "rebased",
-                    Mode::Merge => "kept",
-                },
+                "{upstream_commits} new upstream commits, {downstream_commits} downstream commits rebased, ready in `{}`",
                 b.sync_branch()
             ),
             Outcome::Conflict {
@@ -255,21 +233,12 @@ pub fn status(fork: &Fork, branches: &[&Branch], verbose: bool) -> Result<()> {
                 }
             },
         };
-        let (base, downstream_commits) = match b.mode {
-            Mode::Rebase => {
-                let base = old_base(git, &downstream, &mirror, b.base_marker.as_deref())?;
-                let n = git.count(&format!("{base}..{downstream}"), &["--no-merges"])?;
-                (base, n)
-            }
-            Mode::Merge => {
-                let n = git.count(&format!("{mirror}..{downstream}"), &["--no-merges"])?;
-                (mirror.clone(), n)
-            }
-        };
+        let base = old_base(git, &downstream, &mirror, b.base_marker.as_deref())?;
+        let downstream_commits = git.count(&format!("{base}..{downstream}"), &["--no-merges"])?;
         let behind = git.count(&format!("{downstream}..{mirror}"), &[])?;
         println!(
-            "{} ({:?}) ← {} ({mirror_name}): {downstream_commits} downstream commits, {behind} upstream commits behind",
-            b.name, b.mode, b.upstream
+            "{} ← {} ({mirror_name}): {downstream_commits} downstream commits, {behind} upstream commits behind",
+            b.name, b.upstream
         );
         if verbose && downstream_commits > 0 {
             let log = git.read([

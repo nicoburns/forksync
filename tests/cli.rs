@@ -215,23 +215,6 @@ fn rebase_conflict_is_reported() {
 }
 
 #[test]
-fn merge_mode() {
-    let env = Env::new();
-    let (upstream, origin, work) =
-        env.setup(&REBASE_CONFIG.replace("release-branch = \"release-{sha}\"", "mode = \"merge\""));
-    let upstream_head = env.commit(&upstream, "a.txt", "two\n", "Upstream 3");
-
-    let out = env.forksync_ok(&work, &["sync", "--push"]);
-    assert!(out.contains("1 downstream commits kept"), "{out}");
-    let parents = env.git(&origin, &["rev-list", "--parents", "-n1", "forksync/main"]);
-    let parents: Vec<_> = parents.split_whitespace().skip(1).collect();
-    assert_eq!(
-        parents,
-        [env.git(&origin, &["rev-parse", "main"]), upstream_head]
-    );
-}
-
-#[test]
 fn base_marker_survives_rewritten_upstream() {
     let env = Env::new();
     let config = REBASE_CONFIG.replace(

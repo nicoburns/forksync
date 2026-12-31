@@ -3,7 +3,6 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
-use crate::config::Mode;
 use crate::fork::Fork;
 use crate::sync::{BranchReport, Outcome, files_list};
 
@@ -68,16 +67,11 @@ pub fn open_pr(fork: &Fork, report: &BranchReport) -> Result<()> {
          {downstream_commits} downstream commits.\n\n",
         b.name, b.upstream
     );
-    body.push_str(&match b.mode {
-        Mode::Rebase => format!(
-            "The downstream commits were rebased, so this PR cannot be merged with the GitHub \
-             button. Once CI passes, land it with:\n\n```sh\nforksync land {}\n```\n",
-            b.name
-        ),
-        Mode::Merge => "Merge this PR with a merge commit (not squash or rebase) so the \
-                        upstream history is kept.\n"
-            .to_owned(),
-    });
+    body.push_str(&format!(
+        "The downstream commits were rebased, so this PR cannot be merged with the GitHub \
+         button. Once CI passes, land it with:\n\n```sh\nforksync land {}\n```\n",
+        b.name
+    ));
     body.push_str(&format!("\nHead: {head}\n"));
 
     let existing = gh(
@@ -143,23 +137,14 @@ pub fn report_issue(fork: &Fork, report: &BranchReport) -> Result<()> {
                 ".\n\nConflicting files: {}\n\n",
                 files_list(files)
             ));
-            body.push_str(&match b.mode {
-                Mode::Rebase => format!(
-                    "To resolve locally:\n\n```sh\nforksync mirror\ngit switch -C {} {}/{}\nforksync rebase --branch {}\n# fix conflicts, `git rebase --continue`, then push {0} and run `forksync land {}`\n```\n",
-                    b.sync_branch(),
-                    fork.config.remote,
-                    b.name,
-                    b.name,
-                    b.name
-                ),
-                Mode::Merge => format!(
-                    "To resolve locally:\n\n```sh\nforksync mirror\ngit switch -C {} {}/{}\ngit merge {}\n# fix conflicts, commit, push and open a PR\n```\n",
-                    b.sync_branch(),
-                    fork.config.remote,
-                    b.name,
-                    b.mirror()
-                ),
-            });
+            body.push_str(&format!(
+                "To resolve locally:\n\n```sh\nforksync mirror\ngit switch -C {} {}/{}\nforksync rebase --branch {}\n# fix conflicts, `git rebase --continue`, then push {0} and run `forksync land {}`\n```\n",
+                b.sync_branch(),
+                fork.config.remote,
+                b.name,
+                b.name,
+                b.name
+            ));
             match existing {
                 None => {
                     let url = gh(

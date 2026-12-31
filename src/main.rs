@@ -61,7 +61,7 @@ enum Cmd {
         #[arg(last = true)]
         args: Vec<String>,
     },
-    /// Mirror upstream, then rebase/merge each branch into its sync branch.
+    /// Mirror upstream, then rebase each branch into its sync branch.
     Sync {
         #[arg(short, long = "branch")]
         branches: Vec<String>,
